@@ -30,6 +30,11 @@ type API struct {
 	// but it's only way to set permissions
 	json    *gopencils.Resource
 	BaseURL string
+
+	// V2 API support
+	apiVersion   string
+	restV2       *gopencils.Resource
+	spaceKeyToID map[string]string
 }
 
 type SpaceInfo struct {
@@ -99,7 +104,7 @@ func (tracer *tracer) Printf(format string, args ...interface{}) {
 	log.Tracef(nil, tracer.prefix+" "+format, args...)
 }
 
-func NewAPI(baseURL string, username string, password string, insecureSkipVerify bool) *API {
+func NewAPI(baseURL string, username string, password string, insecureSkipVerify bool, apiVersion string) *API {
 	var auth *gopencils.BasicAuth
 	if username != "" {
 		auth = &gopencils.BasicAuth{
@@ -134,14 +139,42 @@ func NewAPI(baseURL string, username string, password string, insecureSkipVerify
 		json.Logger = &tracer{"json-rpc:"}
 	}
 
-	return &API{
-		rest:    rest,
-		json:    json,
-		BaseURL: strings.TrimSuffix(baseURL, "/"),
+	if apiVersion == "" {
+		apiVersion = "v1"
 	}
+
+	api := &API{
+		rest:         rest,
+		json:         json,
+		BaseURL:      strings.TrimSuffix(baseURL, "/"),
+		apiVersion:   apiVersion,
+		spaceKeyToID: make(map[string]string),
+	}
+
+	if apiVersion == "v2" {
+		restV2 := gopencils.Api(baseURL+"/api/v2", auth, httpClient, 3)
+		if username == "" {
+			if restV2.Headers == nil {
+				restV2.Headers = http.Header{}
+			}
+			restV2.SetHeader("Authorization", fmt.Sprintf("Bearer %s", password))
+		}
+		if log.GetLevel() == lorg.LevelTrace {
+			restV2.Logger = &tracer{"rest-v2:"}
+		}
+		api.restV2 = restV2
+
+		log.Infof(nil, "using Confluence REST API v2")
+	}
+
+	return api
 }
 
 func (api *API) FindRootPage(space string) (*PageInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.findRootPageV2(space)
+	}
+
 	page, err := api.FindPage(space, ``, "page")
 	if err != nil {
 		return nil, karma.Format(
@@ -169,6 +202,10 @@ func (api *API) FindRootPage(space string) (*PageInfo, error) {
 }
 
 func (api *API) FindHomePage(space string) (*PageInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.findHomePageV2(space)
+	}
+
 	payload := map[string]string{
 		"expand": "homepage",
 	}
@@ -192,6 +229,10 @@ func (api *API) FindPage(
 	title string,
 	pageType string,
 ) (*PageInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.findPageV2(space, title, pageType)
+	}
+
 	result := struct {
 		Results []PageInfo `json:"results"`
 		Links   struct {
@@ -437,6 +478,10 @@ func getAttachmentPayload(name, comment string, reader io.Reader) (*form, error)
 }
 
 func (api *API) GetAttachments(pageID string) ([]AttachmentInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.getAttachmentsV2(pageID)
+	}
+
 	result := struct {
 		Links struct {
 			Context string `json:"context"`
@@ -472,6 +517,10 @@ func (api *API) GetAttachments(pageID string) ([]AttachmentInfo, error) {
 }
 
 func (api *API) GetPageByID(pageID string) (*PageInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.getPageByIDV2(pageID)
+	}
+
 	request, err := api.rest.Res(
 		"content/"+pageID, &PageInfo{},
 	).Get(map[string]string{"expand": "ancestors,version"})
@@ -493,6 +542,10 @@ func (api *API) CreatePage(
 	title string,
 	body string,
 ) (*PageInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.createPageV2(space, pageType, parent, title, body)
+	}
+
 	payload := map[string]interface{}{
 		"type":  pageType,
 		"title": title,
@@ -535,6 +588,10 @@ func (api *API) CreatePage(
 }
 
 func (api *API) UpdatePage(page *PageInfo, newContent string, minorEdit bool, versionMessage string, newLabels []string, appearance string, emojiString string) error {
+	if api.apiVersion == "v2" {
+		return api.updatePageV2(page, newContent, minorEdit, versionMessage)
+	}
+
 	nextPageVersion := page.Version.Number + 1
 	oldAncestors := []map[string]interface{}{}
 
@@ -604,6 +661,9 @@ func (api *API) UpdatePage(page *PageInfo, newContent string, minorEdit bool, ve
 }
 
 func (api *API) AddPageLabels(page *PageInfo, newLabels []string) (*LabelInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.addPageLabelsV2(page, newLabels)
+	}
 
 	labels := []map[string]interface{}{}
 	for _, label := range newLabels {
@@ -633,6 +693,9 @@ func (api *API) AddPageLabels(page *PageInfo, newLabels []string) (*LabelInfo, e
 }
 
 func (api *API) DeletePageLabel(page *PageInfo, label string) (*LabelInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.deletePageLabelV2(page, label)
+	}
 
 	request, err := api.rest.Res(
 		"content/"+page.ID+"/label", &LabelInfo{},
@@ -649,6 +712,9 @@ func (api *API) DeletePageLabel(page *PageInfo, label string) (*LabelInfo, error
 }
 
 func (api *API) GetPageLabels(page *PageInfo, prefix string) (*LabelInfo, error) {
+	if api.apiVersion == "v2" {
+		return api.getPageLabelsV2(page, prefix)
+	}
 
 	request, err := api.rest.Res(
 		"content/"+page.ID+"/label", &LabelInfo{},

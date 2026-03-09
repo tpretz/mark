@@ -202,6 +202,12 @@ var Flags = []cli.Flag{
 		Usage:   "skip TLS certificate verification (useful for self-signed certificates)",
 		Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_INSECURE_SKIP_TLS_VERIFY"), altsrctoml.TOML("insecure-skip-tls-verify", altsrc.NewStringPtrSourcer(&filename))),
 	},
+	&cli.StringFlag{
+		Name:    "api-version",
+		Value:   "v1",
+		Usage:   "use the specified Confluence API version. Supported values: v1 (default), v2. Use v2 for Atlassian Cloud where the V1 API is deprecated.",
+		Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_API_VERSION"), altsrctoml.TOML("api-version", altsrc.NewStringPtrSourcer(&filename))),
+	},
 }
 
 // CheckMutuallyExclusiveTitleFlags checks if both title-from-h1 and title-from-filename are set
